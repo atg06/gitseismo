@@ -1,0 +1,69 @@
+# OZ-013: setup-python kaldirildi. gitseismo, runner'daki Python ile ayri bir venv'e kurulur;
+# cagiran isin Python'u degismez.
+name: gitseismo
+description: Warn when a pull request changes a file but not the files that historically change with it.
+author: atg06
+branding:
+  icon: activity
+  color: orange
+
+inputs:
+  base:
+    description: Ref to compare against. Defaults to the pull request base or the push's previous commit.
+    required: false
+    default: ""
+  fail:
+    description: Fail the job when a very strong companion is missing (95% lower bound >= fail_confidence).
+    required: false
+    default: "false"
+  path:
+    description: Repository path (for checkouts into a subfolder).
+    required: false
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    # OZ-013: python3 (yoksa python) ile izole venv olustur ve gitseismo'yu oraya kur.
+    - name: Install gitseismo
+      shell: bash
+      run: |
+        set -euo pipefail
+        if python3 -c "" >/dev/null 2>&1; then py=python3; else py=python; fi
+        venv="$RUNNER_TEMP/gitseismo-venv"
+        "$py" -m venv "$venv"
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          bin="$venv/Scripts"
+          exe="gitseismo.exe"
+        else
+          bin="$venv/bin"
+          exe="gitseismo"
+        fi
+        "$bin/python" -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH"
+        echo "GITSEISMO_BIN=$bin/$exe" >> "$GITHUB_ENV"
+
+    - name: Check for missing companion files
+      shell: bash
+      env:
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_FAIL: ${{ inputs.fail }}
+        INPUT_PATH: ${{ inputs.path }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PUSH_BEFORE: ${{ github.event.before }}
+      run: |
+        set -euo pipefail
+        cd "$INPUT_PATH"
+        if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+          echo "::warning title=gitseismo::Shallow clone detected. Use actions/checkout with fetch-depth: 0 for useful results."
+        fi
+        # OZ-013: taban sirasi: girdi > pull request base > push'taki onceki commit (sifir degilse).
+        base="$INPUT_BASE"
+        if [ -z "$base" ] && [ -n "${PR_BASE_SHA:-}" ]; then base="$PR_BASE_SHA"; fi
+        if [ -z "$base" ] && [ -n "${PUSH_BEFORE:-}" ] && [ -n "${PUSH_BEFORE//0/}" ]; then base="$PUSH_BEFORE"; fi
+        if [ -z "$base" ]; then
+          echo "::notice title=gitseismo::No base ref (no input, pull request base or push history). Skipping the check."
+          exit 0
+        fi
+        args=(check --base "$base" --format github)
+        if [ "$INPUT_FAIL" = "true" ]; then args+=(--fail); fi
+        "$GITSEISMO_BIN" "${args[@]}"

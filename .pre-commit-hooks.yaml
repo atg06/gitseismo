@@ -1,0 +1,21 @@
+# OZ-013: her hook minimum_pre_commit_version tasiyor; --fail-open yapilandirma/git hatasinda commit'i engellemez.
+- id: gitseismo
+  name: gitseismo (forgotten companion files)
+  description: Blocks a commit when a file that almost always changes with your staged files is missing.
+  entry: gitseismo check --staged --fail --fail-open
+  language: python
+  pass_filenames: false
+  always_run: true
+  stages: [pre-commit]
+  minimum_pre_commit_version: "3.2.0"
+
+- id: gitseismo-warn
+  name: gitseismo (forgotten companion files, warn only)
+  description: Same check, but only prints a warning.
+  entry: gitseismo check --staged --fail-open
+  language: python
+  pass_filenames: false
+  always_run: true
+  verbose: true
+  stages: [pre-commit]
+  minimum_pre_commit_version: "3.2.0"

@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python -m pip install .
+      - name: Unit and integration tests
+        working-directory: tests
+        run: python -m unittest -v
+      - name: Smoke test on this repository
+        run: |
+          gitseismo --color always
+          gitseismo report -o report.html
+          gitseismo check --format markdown
+          git seismo --version
+      # OZ-014: beklenen sonuc cikis kodu 1 (guclu eksik dosya). 0 veya 2 (hata) is basarisizligidir.
+      - name: Smoke test on a generated demo repository
+        shell: bash
+        run: |
+          python scripts/make_demo_repo.py "$RUNNER_TEMP/acme-shop"
+          gitseismo -C "$RUNNER_TEMP/acme-shop" summary --json > /dev/null
+          rc=0
+          gitseismo -C "$RUNNER_TEMP/acme-shop" check "$RUNNER_TEMP/acme-shop/web/locales/en.json" --fail || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error title=gitseismo::expected exit code 1 (strong companion missing), got $rc"
+            exit 1
+          fi
+          echo "check failed as expected (exit 1)"
+
+      # OZ-014: Windows dahil tum isletim sistemlerinde gercek git kancasini dener.
+      - name: Git pre-commit hook end-to-end test
+        shell: bash
+        run: |
+          set -euo pipefail
+          demo="$RUNNER_TEMP/hook-demo"
+          python scripts/make_demo_repo.py "$demo"
+          gitseismo -C "$demo" install git
+          cd "$demo"
+          add_line() { printf 'ci probe\n' >> "web/locales/$1.json"; }
+          commit() { git -c user.name=ci -c user.email=ci@example.com commit -q -m x; }
+
+          add_line en
+          git add web/locales/en.json
+          if commit; then
+            echo "::error title=gitseismo::commit with only en.json staged was not blocked by the hook"
+            exit 1
+          fi
+          echo "commit with only en.json was blocked as expected"
+
+          add_line tr
+          add_line de
+          git add web/locales/tr.json web/locales/de.json
+          commit
+          echo "commit with all three locales succeeded"
+
+  action:
+    name: action self-test
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./
